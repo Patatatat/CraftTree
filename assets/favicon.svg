@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CraftTree emblem">
+  <defs>
+    <linearGradient id="ct-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#17202b"/>
+      <stop offset="100%" stop-color="#0f151d"/>
+    </linearGradient>
+    <linearGradient id="ct-amber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f6c453"/>
+      <stop offset="100%" stop-color="#d9822b"/>
+    </linearGradient>
+    <linearGradient id="ct-jade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#43d1a0"/>
+      <stop offset="100%" stop-color="#1b9e77"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#ct-bg)" stroke="#2c3a4b" stroke-width="2"/>
+  <path d="M22 32 H34 C38 32 38 18 42 18 H46 M34 32 H46 M34 32 C38 32 38 46 42 46 H46"
+        fill="none" stroke="#64748b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="17" cy="32" r="8" fill="url(#ct-amber)"/>
+  <circle cx="17" cy="32" r="3" fill="#0f151d"/>
+  <circle cx="48" cy="18" r="5.5" fill="url(#ct-jade)"/>
+  <circle cx="48" cy="32" r="5.5" fill="url(#ct-amber)"/>
+  <circle cx="48" cy="46" r="5.5" fill="url(#ct-jade)"/>
+</svg>

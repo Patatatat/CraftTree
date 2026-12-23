@@ -1,0 +1,474 @@
+/* Signature Interactive Crafting Tree Canvas */
+
+.tree-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.tree-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tree-target-select {
+  min-width: 210px;
+  max-width: 280px;
+}
+
+.qty-control {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-input);
+}
+
+.qty-control button {
+  width: 30px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.qty-control button:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.qty-control input {
+  width: 56px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.qty-control input:focus {
+  outline: none;
+}
+
+.tree-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 14px;
+  min-height: 540px;
+}
+
+.tree-workspace.no-inspector {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tree-viewport {
+  position: relative;
+  min-height: 540px;
+  height: calc(100vh - 250px);
+  max-height: 760px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background-color: var(--blueprint-bg);
+  background-image: radial-gradient(var(--blueprint-dot) 1.1px, transparent 1.1px);
+  background-size: 22px 22px;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.tree-viewport.panning {
+  cursor: grabbing;
+}
+
+.tree-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.tree-edges-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tree-edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2;
+  transition: stroke var(--transition-fast), opacity var(--transition-fast);
+}
+
+.tree-edge.status-satisfied {
+  stroke: var(--status-satisfied);
+  stroke-opacity: 0.72;
+}
+
+.tree-edge.status-craftable {
+  stroke: var(--status-craftable);
+  stroke-opacity: 0.82;
+}
+
+.tree-edge.status-partial {
+  stroke: var(--status-partial);
+  stroke-opacity: 0.82;
+}
+
+.tree-edge.status-missing {
+  stroke: var(--status-missing);
+  stroke-opacity: 0.85;
+  stroke-dasharray: 6 4;
+}
+
+.tree-edge-label-bg {
+  fill: var(--bg-surface);
+  stroke: var(--border-default);
+  stroke-width: 1;
+}
+
+.tree-edge-label-text {
+  fill: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* Tree Node Card */
+.tree-node {
+  position: absolute;
+  width: 228px;
+  height: 112px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.tree-node:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+
+.tree-node.selected {
+  box-shadow: var(--shadow-glow-amber);
+  border-color: var(--accent-primary);
+}
+
+.tree-node.root-node {
+  border-width: 2px;
+}
+
+.tree-node.status-satisfied {
+  border-left: 4px solid var(--status-satisfied);
+}
+
+.tree-node.status-craftable {
+  border-left: 4px solid var(--status-craftable);
+}
+
+.tree-node.status-partial {
+  border-left: 4px solid var(--status-partial);
+}
+
+.tree-node.status-missing {
+  border-left: 4px solid var(--status-missing);
+}
+
+.tree-node.bottleneck {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-missing) 45%, transparent), 0 8px 22px rgba(239, 118, 101, 0.16);
+}
+
+.tree-node-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tree-node-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tree-node-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.tree-node-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-node-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-node-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tree-stat-need {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tree-stat-short {
+  color: var(--status-missing);
+  font-weight: 600;
+}
+
+.tree-stat-ok {
+  color: var(--status-satisfied);
+  font-weight: 600;
+}
+
+.tree-node-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tree-node-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.tree-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.tree-tag.status-satisfied {
+  color: var(--status-satisfied);
+  background: var(--status-satisfied-soft);
+}
+.tree-tag.status-craftable {
+  color: var(--status-craftable);
+  background: var(--status-craftable-soft);
+}
+.tree-tag.status-partial {
+  color: var(--status-partial);
+  background: var(--status-partial-soft);
+}
+.tree-tag.status-missing {
+  color: var(--status-missing);
+  background: var(--status-missing-soft);
+}
+
+.tree-collapse-btn {
+  position: absolute;
+  right: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm);
+  z-index: 5;
+}
+
+.tree-collapse-btn.vertical {
+  right: auto;
+  top: auto;
+  bottom: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.tree-collapse-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+/* Canvas Floating Controls */
+.tree-floating-controls {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  z-index: 10;
+}
+
+.tree-legend {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+  z-index: 10;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 4px;
+}
+
+.legend-dot.satisfied { background: var(--status-satisfied); }
+.legend-dot.craftable { background: var(--status-craftable); }
+.legend-dot.partial { background: var(--status-partial); }
+.legend-dot.missing { background: var(--status-missing); }
+
+/* Node Inspector Side Panel */
+.tree-inspector {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 760px;
+  overflow-y: auto;
+}
+
+.inspector-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.inspector-stat-box {
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  text-align: center;
+}
+
+.inspector-stat-box .label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.inspector-stat-box .val {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.steps-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* Summary Drawer below canvas */
+.tree-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 1120px) {
+  .tree-workspace {
+    grid-template-columns: 1fr;
+  }
+  .tree-inspector {
+    max-height: none;
+  }
+  .tree-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .tree-viewport {
+    height: 440px;
+    min-height: 380px;
+  }
+  .tree-legend {
+    display: none;
+  }
+}

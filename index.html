@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';"
+  />
+  <meta
+    name="description"
+    content="CraftTree is a visual crafting recipe, dependency tree, resource inventory, and project planning platform for games."
+  />
+  <meta name="theme-color" content="#e09f3e" />
+  <title>CraftTree — Visual Crafting &amp; Recipe Planner</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./src/styles/tokens.css" />
+  <link rel="stylesheet" href="./src/styles/base.css" />
+  <link rel="stylesheet" href="./src/styles/layout.css" />
+  <link rel="stylesheet" href="./src/styles/components.css" />
+  <link rel="stylesheet" href="./src/styles/tree.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <div class="boot-screen" role="status" aria-live="polite">
+      <div class="boot-emblem" aria-hidden="true"></div>
+      <p class="boot-text">Loading CraftTree blueprint workspace…</p>
+    </div>
+  </div>
+  <div id="modal-root" aria-live="polite"></div>
+  <div id="toast-root" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

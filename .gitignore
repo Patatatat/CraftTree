@@ -1,0 +1,39 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+secrets.json
+credentials.json
+
+# Dependencies & build output
+node_modules/
+dist/
+build/
+_site/
+coverage/
+
+# Logs & temp files
+*.log
+npm-debug.log*
+*.tmp
+*.temp
+*.bak
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local artifacts & screenshots
+screenshots/
+local-notes/

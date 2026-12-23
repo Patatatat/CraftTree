@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CraftTree — Browser Engine Tests</title>
+  <style>
+    body {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #0f141a;
+      color: #eef2f6;
+      padding: 28px;
+      margin: 0;
+    }
+    h1 { font-size: 20px; margin-bottom: 6px; }
+    .summary { font-size: 14px; margin-bottom: 18px; }
+    .pass { color: #3ecf9a; }
+    .fail { color: #ef7665; }
+    .case {
+      padding: 8px 12px;
+      margin-bottom: 6px;
+      border-radius: 8px;
+      background: #171f29;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+  </style>
+</head>
+<body>
+  <h1>CraftTree Engine Verification Suite</h1>
+  <div id="summary" class="summary">Running tests…</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import { detectCycle, getRecipeDepth, buildRecipesByOutputMap, computeTreeLayout } from '../src/engine/graph.js';
+    import {
+      calculateCraftingPlan,
+      canCraftRecipe,
+      applyCraftToInventory,
+      calculateProjectMetrics,
+      calculateGlobalDeficits,
+    } from '../src/engine/calculator.js';
+    import { escapeHtml, validateWorkspacePayload } from '../src/engine/validator.js';
+
+    function assertEqual(actual, expected, msg) {
+      if (actual !== expected) {
+        throw new Error(`${msg}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+      }
+    }
+
+    const items = [
+      { id: 'ore', name: 'Ore', owned: 5 },
+      { id: 'coal', name: 'Coal', owned: 2 },
+      { id: 'ingot', name: 'Ingot', owned: 1 },
+      { id: 'plate', name: 'Plate', owned: 0 },
+      { id: 'wire', name: 'Wire', owned: 0 },
+      { id: 'gadget', name: 'Gadget', owned: 0 },
+    ];
+
+    const recipes = [
+      { id: 'r-ingot', name: 'Smelt Ingot', outputItemId: 'ingot', outputQty: 2, station: 'Smelter', craftTimeSec: 10, ingredients: [{ itemId: 'ore', qty: 3 }, { itemId: 'coal', qty: 1 }] },
+      { id: 'r-plate', name: 'Press Plate', outputItemId: 'plate', outputQty: 1, station: 'Forge', craftTimeSec: 15, ingredients: [{ itemId: 'ingot', qty: 2 }] },
+      { id: 'r-wire', name: 'Draw Wire', outputItemId: 'wire', outputQty: 2, station: 'Workbench', craftTimeSec: 8, ingredients: [{ itemId: 'ingot', qty: 1 }] },
+      { id: 'r-gadget', name: 'Build Gadget', outputItemId: 'gadget', outputQty: 1, station: 'Assembly', craftTimeSec: 20, ingredients: [{ itemId: 'plate', qty: 1 }, { itemId: 'wire', qty: 1 }] },
+    ];
+
+    const tests = [
+      ['Cycle detection: catches self-loop', () => {
+        const res = detectCycle(recipes, { id: 's', outputItemId: 'ore', ingredients: [{ itemId: 'ore', qty: 1 }] });
+        assertEqual(res.hasCycle, true, 'hasCycle');
+      }],
+      ['Cycle detection: catches 2-node & 3-node loops', () => {
+        assertEqual(detectCycle(recipes, { id: 'c2', outputItemId: 'ingot', ingredients: [{ itemId: 'plate', qty: 1 }] }).hasCycle, true, '2-node');
+        assertEqual(detectCycle(recipes, { id: 'c3', outputItemId: 'ore', ingredients: [{ itemId: 'gadget', qty: 1 }] }).hasCycle, true, '3-node');
+      }],
+      ['Cycle detection: allows valid DAG', () => {
+        assertEqual(detectCycle(recipes, { id: 'ok', outputItemId: 'super', ingredients: [{ itemId: 'gadget', qty: 2 }] }).hasCycle, false, 'valid DAG');
+      }],
+      ['Tier depth calculation', () => {
+        const map = buildRecipesByOutputMap(recipes);
+        assertEqual(getRecipeDepth('ore', map), 0, 'ore depth');
+        assertEqual(getRecipeDepth('ingot', map), 1, 'ingot depth');
+        assertEqual(getRecipeDepth('plate', map), 2, 'plate depth');
+        assertEqual(getRecipeDepth('gadget', map), 3, 'gadget depth');
+      }],
+      ['Stock pool & batch surplus reuse (no double count)', () => {
+        const plan = calculateCraftingPlan({ targets: [{ itemId: 'gadget', qty: 1 }], items, recipes, useInventory: true });
+        const ingotStep = plan.steps.find((s) => s.outputItemId === 'ingot');
+        assertEqual(ingotStep.craftsNeeded, 1, 'ingot craftsNeeded');
+        assertEqual(ingotStep.totalProduced, 2, 'ingot totalProduced');
+        assertEqual(plan.rawTotals.find((r) => r.itemId === 'ore').totalNeeded, 3, 'ore needed');
+      }],
+      ['Gross plan ignoring inventory', () => {
+        const plan = calculateCraftingPlan({ targets: [{ itemId: 'gadget', qty: 1 }], items, recipes, useInventory: false });
+        assertEqual(plan.steps.find((s) => s.outputItemId === 'ingot').craftsNeeded, 2, 'gross ingot batches');
+        assertEqual(plan.rawTotals.find((r) => r.itemId === 'ore').totalNeeded, 6, 'gross ore');
+      }],
+      ['Non-overlapping tree layout (horizontal & vertical)', () => {
+        const plan = calculateCraftingPlan({ targets: [{ itemId: 'gadget', qty: 1 }], items, recipes, useInventory: false });
+        for (const orientation of ['horizontal', 'vertical']) {
+          const layout = computeTreeLayout(plan.root, { orientation });
+          for (let i = 0; i < layout.nodes.length; i++) {
+            for (let j = i + 1; j < layout.nodes.length; j++) {
+              const a = layout.nodes[i], b = layout.nodes[j];
+              const overlaps = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+              assertEqual(overlaps, false, `overlap ${orientation}`);
+            }
+          }
+        }
+      }],
+      ['Craft execution inventory deltas', () => {
+        assertEqual(canCraftRecipe(recipes[0], 1, items).canCraft, true, 'can craft 1');
+        assertEqual(canCraftRecipe(recipes[0], 2, items).canCraft, false, 'cannot craft 2');
+        const { updatedItems } = applyCraftToInventory(recipes[0], 1, items);
+        assertEqual(updatedItems.find((i) => i.id === 'ore').owned, 2, 'ore after');
+        assertEqual(updatedItems.find((i) => i.id === 'ingot').owned, 3, 'ingot after');
+      }],
+      ['Project metrics & global deficits', () => {
+        const projects = [{ id: 'p1', name: 'P1', status: 'active', goals: [{ itemId: 'gadget', targetQty: 2, completedQty: 1 }] }];
+        const m = calculateProjectMetrics(projects[0], items, recipes);
+        assertEqual(m.completedPct, 50, 'completedPct');
+        assertEqual(calculateGlobalDeficits(projects, items, recipes).totalDeficitUnits, 0, 'deficit');
+      }],
+      ['Security: XSS escaping & prototype-pollution stripping', () => {
+        const escaped = escapeHtml('<scr' + 'ipt>alert(1)</scr' + 'ipt>');
+        assertEqual(escaped.includes('<scr' + 'ipt>'), false, 'escaped');
+        const payload = JSON.parse('{"items":[{"id":"a","name":"A","owned":1,"__proto__":{"x":1}}],"recipes":[],"projects":[]}');
+        const res = validateWorkspacePayload(payload);
+        assertEqual(res.valid, true, 'payload valid');
+        assertEqual(({}).x, undefined, 'no prototype pollution');
+      }],
+    ];
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    let passed = 0;
+    let failed = 0;
+
+    for (const [name, fn] of tests) {
+      const div = document.createElement('div');
+      div.className = 'case';
+      try {
+        fn();
+        passed += 1;
+        div.innerHTML = `<span class="pass">PASS</span> — ${name}`;
+      } catch (err) {
+        failed += 1;
+        div.innerHTML = `<span class="fail">FAIL</span> — ${name}: ${err.message}`;
+      }
+      resultsEl.appendChild(div);
+    }
+
+    summaryEl.innerHTML = failed === 0
+      ? `<span class="pass">ALL PASSED: ${passed}/${tests.length} tests succeeded (0 failures).</span>`
+      : `<span class="fail">FAILED: ${failed} of ${tests.length} tests failed.</span>`;
+  </script>
+</body>
+</html>
