@@ -4,54 +4,57 @@ import {
   calculateGlobalDeficits,
 } from '../engine/calculator.js';
 import { getRecipeDepth, buildRecipesByOutputMap } from '../engine/graph.js';
-import { adjustItemStock, openItemInTree } from '../state/store.js';
+import { listGames } from '../databases/registry.js';
+import { adjustItemStock, openItemInTree, selectGame } from '../state/store.js';
 import { openDataManagementModal } from './dataMenu.js';
 import { showToast } from './toast.js';
 import { icon } from './icons.js';
 
-function renderMiniTreeSvg() {
+function renderMiniTreeSvg(featuredName) {
+  const safe = escapeHtml(featuredName || 'Target');
   return `
-    <svg class="mini-tree-preview" viewBox="0 0 420 154" role="img" aria-label="Decorative crafting tree diagram preview">
-      <path d="M98 77 C134 77 134 36 168 36" fill="none" stroke="var(--status-craftable)" stroke-width="2" />
-      <path d="M98 77 H168" fill="none" stroke="var(--status-satisfied)" stroke-width="2" />
-      <path d="M98 77 C134 77 134 118 168 118" fill="none" stroke="var(--status-missing)" stroke-width="2" stroke-dasharray="5 4" />
-      <path d="M276 36 C302 36 302 26 322 26" fill="none" stroke="var(--status-satisfied)" stroke-width="1.6" />
-      <path d="M276 36 C302 36 302 52 322 52" fill="none" stroke="var(--status-partial)" stroke-width="1.6" />
-      <path d="M276 118 C302 118 302 106 322 106" fill="none" stroke="var(--status-missing)" stroke-width="1.6" stroke-dasharray="4 3" />
-      <path d="M276 118 C302 118 302 132 322 132" fill="none" stroke="var(--status-satisfied)" stroke-width="1.6" />
+    <svg class="mini-tree-preview" viewBox="0 0 420 154" role="img" aria-label="Preview crafting tree diagram">
+      <path d="M108 77 C140 77 140 36 172 36" fill="none" stroke="var(--status-craftable)" stroke-width="2" />
+      <path d="M108 77 H172" fill="none" stroke="var(--status-satisfied)" stroke-width="2" />
+      <path d="M108 77 C140 77 140 118 172 118" fill="none" stroke="var(--status-missing)" stroke-width="2" stroke-dasharray="5 4" />
+      <path d="M278 36 C302 36 302 26 322 26" fill="none" stroke="var(--status-satisfied)" stroke-width="1.6" />
+      <path d="M278 36 C302 36 302 52 322 52" fill="none" stroke="var(--status-partial)" stroke-width="1.6" />
+      <path d="M278 118 C302 118 302 106 322 106" fill="none" stroke="var(--status-missing)" stroke-width="1.6" stroke-dasharray="4 3" />
+      <path d="M278 118 C302 118 302 132 322 132" fill="none" stroke="var(--status-satisfied)" stroke-width="1.6" />
 
-      <rect x="14" y="55" width="84" height="44" rx="9" fill="var(--bg-surface)" stroke="var(--accent-primary)" stroke-width="2" />
-      <text x="56" y="74" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="700" font-family="var(--font-display)">Beacon</text>
-      <text x="56" y="88" text-anchor="middle" fill="var(--accent-primary)" font-size="9" font-family="var(--font-mono)">Tier 5</text>
+      <rect x="12" y="54" width="96" height="46" rx="9" fill="var(--bg-surface)" stroke="var(--accent-primary)" stroke-width="2" />
+      <text x="60" y="75" text-anchor="middle" fill="var(--text-primary)" font-size="9.5" font-weight="700" font-family="var(--font-display)">${safe.slice(0, 14)}</text>
+      <text x="60" y="90" text-anchor="middle" fill="var(--accent-primary)" font-size="8.5" font-family="var(--font-mono)">Root Goal</text>
 
-      <rect x="168" y="18" width="108" height="36" rx="8" fill="var(--bg-surface)" stroke="var(--status-craftable)" stroke-width="1.5" />
-      <text x="222" y="40" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">Storm Turbine</text>
+      <rect x="172" y="18" width="106" height="36" rx="8" fill="var(--bg-surface)" stroke="var(--status-craftable)" stroke-width="1.5" />
+      <text x="225" y="40" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">Sub-Component</text>
 
-      <rect x="168" y="59" width="108" height="36" rx="8" fill="var(--bg-surface)" stroke="var(--status-satisfied)" stroke-width="1.5" />
-      <text x="222" y="81" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">Aether Weave</text>
+      <rect x="172" y="59" width="106" height="36" rx="8" fill="var(--bg-surface)" stroke="var(--status-satisfied)" stroke-width="1.5" />
+      <text x="225" y="81" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">Refined Part</text>
 
-      <rect x="168" y="100" width="108" height="36" rx="8" fill="var(--bg-surface)" stroke="var(--status-missing)" stroke-width="1.5" />
-      <text x="222" y="122" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">Chrono Prism</text>
+      <rect x="172" y="100" width="106" height="36" rx="8" fill="var(--bg-surface)" stroke="var(--status-missing)" stroke-width="1.5" />
+      <text x="225" y="122" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">Boss / Rare Drop</text>
 
       <rect x="322" y="16" width="84" height="20" rx="5" fill="var(--bg-surface-muted)" stroke="var(--border-default)" />
-      <text x="364" y="29" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Frame ×2</text>
-
+      <text x="364" y="29" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Raw Ore</text>
       <rect x="322" y="42" width="84" height="20" rx="5" fill="var(--bg-surface-muted)" stroke="var(--border-default)" />
-      <text x="364" y="55" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Relay ×2</text>
-
+      <text x="364" y="55" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Fuel / Bar</text>
       <rect x="322" y="96" width="84" height="20" rx="5" fill="var(--bg-surface-muted)" stroke="var(--border-default)" />
-      <text x="364" y="109" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Lumen Dust</text>
-
+      <text x="364" y="109" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Deficit</text>
       <rect x="322" y="122" width="84" height="20" rx="5" fill="var(--bg-surface-muted)" stroke="var(--border-default)" />
-      <text x="364" y="135" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">Focus Lens</text>
+      <text x="364" y="135" text-anchor="middle" fill="var(--text-secondary)" font-size="8.5" font-family="var(--font-mono)">In Stock</text>
     </svg>
   `;
 }
 
 export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenNewProject }) {
+  const ctx = state.gameContext;
+  const games = listGames();
   const recipesByOutput = buildRecipesByOutputMap(state.recipes);
   const activeProjects = state.projects.filter((p) => p.status !== 'completed');
   const globalDeficits = calculateGlobalDeficits(state.projects, state.items, state.recipes);
+  const verifiedCount = state.recipes.filter((r) => r.verified).length;
+  const modOverrides = state.recipes.filter((r) => r.origin === 'mod-override').length;
 
   const projectRows = activeProjects.slice(0, 4).map((proj) => ({
     proj,
@@ -59,29 +62,36 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
   }));
 
   let maxTier = 0;
-  let deepItem = null;
   for (const r of state.recipes) {
     const d = getRecipeDepth(r.outputItemId, recipesByOutput);
-    if (d > maxTier) {
-      maxTier = d;
-      deepItem = state.items.find((i) => i.id === r.outputItemId) || null;
-    }
+    if (d > maxTier) maxTier = d;
   }
-  const featuredItem = deepItem || state.items[0] || null;
-
+  const featuredItem =
+    state.items.find((i) => i.id === ctx.featuredItemId) || state.items[0] || null;
   const readyStepsTotal = projectRows.reduce((acc, row) => acc + row.metrics.readySteps.length, 0);
 
   container.innerHTML = `
     <div class="view-enter">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Workshop Overview</h1>
-          <p class="page-subtitle">Track crafting chains, inventory shortages, and multi-stage project readiness at a glance.</p>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <h1 class="page-title">${escapeHtml(ctx.gameName)}</h1>
+            <span class="badge mono">v${escapeHtml(ctx.version)}</span>
+            ${(ctx.activeMods || [])
+              .map(
+                (m) =>
+                  `<span class="badge badge-missing">+ ${escapeHtml(m.name)} v${escapeHtml(m.version)}</span>`,
+              )
+              .join('')}
+          </div>
+          <p class="page-subtitle">
+            ${verifiedCount} verified recipes loaded from <a href="${escapeHtml(ctx.sourceHomeUrl)}" target="_blank" rel="noopener noreferrer" class="source-link">${escapeHtml(ctx.sourceLabel)}</a> · Last verified <span class="mono">${escapeHtml(ctx.verifiedAt)}</span>.
+          </p>
         </div>
         <div class="page-actions">
           <button type="button" class="btn" data-dash-data>
             ${icon('download', 'icon icon-sm')}
-            <span>Data &amp; Presets</span>
+            <span>Export / Reset</span>
           </button>
           <button type="button" class="btn" data-dash-new-project>
             ${icon('projects', 'icon icon-sm')}
@@ -94,23 +104,36 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
         </div>
       </div>
 
+      <div class="quick-game-bar" role="region" aria-label="Quick game switcher">
+        <span class="muted" style="font-size:12px;font-weight:600">Switch Game:</span>
+        ${games
+          .map(
+            (g) => `<button type="button" class="chip ${ctx.gameId === g.id && !ctx.enabledModIds?.length ? 'active' : ''}" data-quick-game="${escapeHtml(g.id)}" data-mods="">${escapeHtml(g.shortName)}</button>`,
+          )
+          .join('')}
+        <button type="button" class="chip ${ctx.gameId === 'terraria' && ctx.enabledModIds?.includes('calamity') ? 'active' : ''}" data-quick-game="terraria" data-mods="calamity" data-ver="1.4.4.9">
+          Terraria: Calamity Mod
+        </button>
+        <a href="#/games" class="btn btn-ghost btn-sm" style="margin-left:auto">All Databases →</a>
+      </div>
+
       <section class="kpi-grid" aria-label="Workspace metrics">
         <div class="card kpi-card">
           <div class="kpi-top">
-            <span>Recipes</span>
+            <span>Recipes Loaded</span>
             <span class="kpi-icon-wrap">${icon('recipes', 'icon icon-sm')}</span>
           </div>
           <div class="kpi-value">${state.recipes.length}</div>
-          <div class="kpi-meta">Up to <span class="mono">Tier ${maxTier}</span> depth</div>
+          <div class="kpi-meta">${verifiedCount} verified · Tier ${maxTier} max${modOverrides ? ` · ${modOverrides} mod diff` : ''}</div>
         </div>
 
         <div class="card kpi-card">
           <div class="kpi-top">
-            <span>Tracked Resources</span>
+            <span>Tracked Items</span>
             <span class="kpi-icon-wrap sky">${icon('resources', 'icon icon-sm')}</span>
           </div>
           <div class="kpi-value">${state.items.length}</div>
-          <div class="kpi-meta">${state.items.filter((i) => i.owned > 0).length} currently in stock</div>
+          <div class="kpi-meta">${state.items.filter((i) => i.owned > 0).length} currently in inventory</div>
         </div>
 
         <div class="card kpi-card">
@@ -141,8 +164,8 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
                 <p class="muted" style="font-size:12.5px;margin-top:3px">
                   ${
                     featuredItem
-                      ? `Explore the full ${maxTier}-tier dependency blueprint for <strong>${escapeHtml(featuredItem.name)}</strong>.`
-                      : 'Create your first recipe to generate an interactive dependency tree.'
+                      ? `Explore the verified dependency tree for <strong>${escapeHtml(featuredItem.name)}</strong> in ${escapeHtml(ctx.shortName)}.`
+                      : 'Create a recipe to generate an interactive dependency tree.'
                   }
                 </p>
               </div>
@@ -155,7 +178,7 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
                   : `<button type="button" class="btn btn-primary btn-sm" data-dash-new-recipe>Add Recipe</button>`
               }
             </div>
-            ${renderMiniTreeSvg()}
+            ${renderMiniTreeSvg(featuredItem?.name)}
           </section>
 
           <section class="card">
@@ -223,8 +246,8 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
                           </div>
                         </div>
                         <div style="display:flex;gap:5px">
-                          <button type="button" class="btn btn-sm" data-quick-add="${escapeHtml(entry.itemId)}" data-amount="5" title="Add 5 to inventory">+5</button>
-                          <button type="button" class="btn btn-success btn-sm" data-quick-fill="${escapeHtml(entry.itemId)}" data-amount="${entry.deficit}" title="Fill deficit">Fill</button>
+                          <button type="button" class="btn btn-sm" data-quick-add="${escapeHtml(entry.itemId)}" data-amount="5">+5</button>
+                          <button type="button" class="btn btn-success btn-sm" data-quick-fill="${escapeHtml(entry.itemId)}" data-amount="${entry.deficit}">Fill</button>
                         </div>
                       </div>
                     `,
@@ -236,33 +259,30 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
 
           <section class="card">
             <div class="card-header">
-              <h2 class="card-title">${icon('clock', 'icon icon-sm')} Quick Blueprints</h2>
+              <h2 class="card-title">${icon('clock', 'icon icon-sm')} Key Progression Recipes</h2>
+              <a href="#/recipes" class="btn btn-ghost btn-sm">Browse all</a>
             </div>
-            ${
-              state.recipes.length === 0
-                ? `<p class="muted" style="font-size:13px">Add recipes to jump directly into their dependency trees.</p>`
-                : `<div class="list-stack">
-                    ${state.recipes
-                      .slice(-4)
-                      .reverse()
-                      .map((recipe) => {
-                        const item = state.items.find((i) => i.id === recipe.outputItemId);
-                        const depth = getRecipeDepth(recipe.outputItemId, recipesByOutput);
-                        return `
-                        <div class="list-row">
-                          <div style="display:flex;align-items:center;gap:10px;min-width:0">
-                            <span class="item-avatar">${icon(item?.icon || 'cog', 'icon icon-sm')}</span>
-                            <div style="min-width:0">
-                              <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(item?.name || recipe.name)}</div>
-                              <div class="muted" style="font-size:11.5px">${escapeHtml(recipe.station)} · Tier ${depth}</div>
-                            </div>
-                          </div>
-                          <button type="button" class="btn btn-sm" data-open-tree="${escapeHtml(recipe.outputItemId)}">Tree</button>
-                        </div>`;
-                      })
-                      .join('')}
-                  </div>`
-            }
+            <div class="list-stack">
+              ${state.recipes
+                .slice(-5)
+                .reverse()
+                .map((recipe) => {
+                  const item = state.items.find((i) => i.id === recipe.outputItemId);
+                  const depth = getRecipeDepth(recipe.outputItemId, recipesByOutput);
+                  return `
+                  <div class="list-row">
+                    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                      <span class="item-avatar">${icon(item?.icon || 'cog', 'icon icon-sm')}</span>
+                      <div style="min-width:0">
+                        <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(item?.name || recipe.name)}</div>
+                        <div class="muted" style="font-size:11.5px">${escapeHtml(recipe.station)} · Tier ${depth}</div>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-sm" data-open-tree="${escapeHtml(recipe.outputItemId)}">Tree</button>
+                  </div>`;
+                })
+                .join('')}
+            </div>
           </section>
         </div>
       </div>
@@ -278,6 +298,16 @@ export function renderDashboardView(container, state, { onOpenNewRecipe, onOpenN
   );
   container.querySelectorAll('[data-open-tree]').forEach((btn) => {
     btn.addEventListener('click', () => openItemInTree(btn.getAttribute('data-open-tree'), 1));
+  });
+  container.querySelectorAll('[data-quick-game]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const gameId = btn.getAttribute('data-quick-game');
+      const ver = btn.getAttribute('data-ver') || null;
+      const modsRaw = btn.getAttribute('data-mods') || '';
+      const enabledModIds = modsRaw ? modsRaw.split(',').filter(Boolean) : [];
+      await selectGame(gameId, { version: ver, enabledModIds });
+      showToast(`Switched to ${btn.textContent.trim()}.`, 'info');
+    });
   });
   container.querySelectorAll('[data-quick-add]').forEach((btn) => {
     btn.addEventListener('click', async () => {

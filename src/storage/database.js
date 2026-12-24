@@ -1,6 +1,6 @@
 import { APP_CONFIG } from '../config/env.js';
 
-const STORES = ['items', 'recipes', 'projects', 'meta'];
+const STORES = ['items', 'recipes', 'projects', 'meta', 'gameContexts'];
 
 let dbPromise = null;
 let activeDriver = 'indexeddb';
@@ -40,6 +40,9 @@ export async function openDatabase() {
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta', { keyPath: 'key' });
         }
+        if (!db.objectStoreNames.contains('gameContexts')) {
+          db.createObjectStore('gameContexts', { keyPath: 'contextKey' });
+        }
       };
 
       request.onsuccess = () => {
@@ -68,16 +71,17 @@ export async function openDatabase() {
 function readLocalFallback() {
   try {
     const raw = globalThis.localStorage?.getItem(APP_CONFIG.storageFallbackKey);
-    if (!raw) return { items: [], recipes: [], projects: [], meta: {} };
+    if (!raw) return { items: [], recipes: [], projects: [], meta: {}, gameContexts: {} };
     const parsed = JSON.parse(raw);
     return {
       items: Array.isArray(parsed.items) ? parsed.items : [],
       recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
       projects: Array.isArray(parsed.projects) ? parsed.projects : [],
       meta: typeof parsed.meta === 'object' && parsed.meta ? parsed.meta : {},
+      gameContexts: typeof parsed.gameContexts === 'object' && parsed.gameContexts ? parsed.gameContexts : {},
     };
   } catch {
-    return { items: [], recipes: [], projects: [], meta: {} };
+    return { items: [], recipes: [], projects: [], meta: {}, gameContexts: {} };
   }
 }
 
@@ -99,12 +103,30 @@ function runTx(db, storeName, mode, operation) {
   });
 }
 
+export async function getRecord(storeName, key) {
+  const db = await openDatabase();
+  if (!db) {
+    const fallback = readLocalFallback();
+    if (storeName === 'meta') {
+      return key in fallback.meta ? { key, value: fallback.meta[key] } : null;
+    }
+    if (storeName === 'gameContexts') {
+      return fallback.gameContexts[key] || null;
+    }
+    return (fallback[storeName] || []).find((r) => r.id === key) || null;
+  }
+  return runTx(db, storeName, 'readonly', (store) => store.get(key));
+}
+
 export async function getAllRecords(storeName) {
   const db = await openDatabase();
   if (!db) {
     const fallback = readLocalFallback();
     if (storeName === 'meta') {
       return Object.entries(fallback.meta).map(([key, value]) => ({ key, value }));
+    }
+    if (storeName === 'gameContexts') {
+      return Object.values(fallback.gameContexts);
     }
     return fallback[storeName] || [];
   }
@@ -117,6 +139,8 @@ export async function putRecord(storeName, record) {
     const fallback = readLocalFallback();
     if (storeName === 'meta') {
       fallback.meta[record.key] = record.value;
+    } else if (storeName === 'gameContexts') {
+      fallback.gameContexts[record.contextKey] = record;
     } else {
       const list = fallback[storeName] || [];
       const idx = list.findIndex((r) => r.id === record.id);
@@ -137,6 +161,8 @@ export async function deleteRecord(storeName, key) {
     const fallback = readLocalFallback();
     if (storeName === 'meta') {
       delete fallback.meta[key];
+    } else if (storeName === 'gameContexts') {
+      delete fallback.gameContexts[key];
     } else {
       fallback[storeName] = (fallback[storeName] || []).filter((r) => r.id !== key);
     }
@@ -146,54 +172,13 @@ export async function deleteRecord(storeName, key) {
   await runTx(db, storeName, 'readwrite', (store) => store.delete(key));
 }
 
-export async function replaceAllData({ items, recipes, projects, settings }) {
-  const db = await openDatabase();
-  if (!db) {
-    writeLocalFallback({
-      items,
-      recipes,
-      projects,
-      meta: {
-        seeded: true,
-        settings: settings || { theme: 'dark', presetName: 'Custom Workspace' },
-        updatedAt: new Date().toISOString(),
-      },
-    });
-    return;
-  }
-
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORES, 'readwrite');
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed to replace database workspace.'));
-
-    for (const name of STORES) {
-      tx.objectStore(name).clear();
-    }
-
-    const itemStore = tx.objectStore('items');
-    for (const item of items) itemStore.put(item);
-
-    const recipeStore = tx.objectStore('recipes');
-    for (const recipe of recipes) recipeStore.put(recipe);
-
-    const projectStore = tx.objectStore('projects');
-    for (const project of projects) projectStore.put(project);
-
-    const metaStore = tx.objectStore('meta');
-    metaStore.put({ key: 'seeded', value: true });
-    metaStore.put({ key: 'settings', value: settings || { theme: 'dark', presetName: 'Custom Workspace' } });
-    metaStore.put({ key: 'updatedAt', value: new Date().toISOString() });
-  });
-}
-
 export async function checkDatabaseHealth() {
   const start = performance.now();
   try {
     const db = await openDatabase();
     if (!db) {
       const fallback = readLocalFallback();
-      const recordCount = fallback.items.length + fallback.recipes.length + fallback.projects.length;
+      const recordCount = Object.keys(fallback.gameContexts || {}).length;
       return {
         connected: true,
         driver: 'localStorage',
@@ -201,15 +186,11 @@ export async function checkDatabaseHealth() {
         latencyMs: Math.round((performance.now() - start) * 10) / 10,
       };
     }
-    const [items, recipes, projects] = await Promise.all([
-      getAllRecords('items'),
-      getAllRecords('recipes'),
-      getAllRecords('projects'),
-    ]);
+    const contexts = await getAllRecords('gameContexts');
     return {
       connected: true,
       driver: activeDriver === 'indexeddb' ? 'IndexedDB' : 'localStorage',
-      recordCount: items.length + recipes.length + projects.length,
+      recordCount: contexts.length,
       latencyMs: Math.round((performance.now() - start) * 10) / 10,
     };
   } catch {
@@ -221,3 +202,5 @@ export async function checkDatabaseHealth() {
     };
   }
 }
+
+export { STORES };

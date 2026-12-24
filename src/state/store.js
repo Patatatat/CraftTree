@@ -1,32 +1,45 @@
 import {
-  loadWorkspace,
-  saveItem,
-  saveItemsBulk,
-  deleteItem,
-  saveRecipe,
-  deleteRecipe,
-  saveProject,
-  deleteProject,
+  loadActiveGamePrefs,
+  saveActiveGamePrefs,
+  loadGameOverlay,
+  saveGameOverlay,
+  clearGameOverlay,
   saveSettings,
-  resetToPreset,
-  clearWorkspace,
   exportWorkspaceJson,
-  importWorkspaceJson,
+  parseAndValidateImportJson,
   checkDatabaseHealth,
 } from '../storage/repository.js';
+import { resolveGameDataset } from '../databases/registry.js';
 import { validateItem, validateRecipe, validateProject, clampQty } from '../engine/validator.js';
 import { detectCycle, buildRecipesByOutputMap } from '../engine/graph.js';
 import { applyCraftToInventory } from '../engine/calculator.js';
+import { APP_CONFIG } from '../config/env.js';
 
 const listeners = new Set();
 
 const state = {
   ready: false,
   route: 'dashboard',
+  gameContext: {
+    gameId: APP_CONFIG.defaultGameId,
+    gameName: 'Minecraft',
+    shortName: 'Minecraft',
+    version: '1.21',
+    versions: [],
+    enabledModIds: [],
+    activeMods: [],
+    availableMods: [],
+    contextKey: 'minecraft@1.21::vanilla',
+    sourceLabel: 'Minecraft Wiki',
+    sourceHomeUrl: 'https://minecraft.wiki/',
+    verifiedAt: '2026-12-23',
+    featuredItemId: 'mc:netherite_pickaxe',
+  },
+  overlay: null,
   items: [],
   recipes: [],
   projects: [],
-  settings: { theme: 'dark', presetName: 'Aetherworks & Ironhearth' },
+  settings: { theme: 'dark', presetName: 'Minecraft' },
   health: { connected: false, driver: 'Initializing', recordCount: 0, latencyMs: 0 },
   globalSearch: '',
   tree: {
@@ -44,6 +57,7 @@ const state = {
     recipeSearch: '',
     recipeStation: 'all',
     recipeCategory: 'all',
+    recipeOrigin: 'all',
     recipeMultiStepOnly: false,
     resourceSearch: '',
     resourceFilter: 'all',
@@ -72,33 +86,154 @@ function applyTheme(theme) {
   state.settings = { ...state.settings, theme: safeTheme };
 }
 
-function pickDefaultTreeItem(items, recipes) {
-  if (!items.length) return null;
-  const preferred = items.find((i) => i.id === 'skyforge-beacon');
-  if (preferred) return preferred.id;
-  if (recipes.length > 0) {
-    const outputIds = new Set(recipes.map((r) => r.outputItemId));
-    const ingredientIds = new Set(recipes.flatMap((r) => (r.ingredients || []).map((x) => x.itemId)));
-    const topLevel = items.find((i) => outputIds.has(i.id) && !ingredientIds.has(i.id));
-    if (topLevel) return topLevel.id;
-    return recipes[recipes.length - 1].outputItemId;
+function mergeResolvedWithOverlay(resolved, overlay) {
+  const invOverrides = overlay.inventoryOverrides || {};
+  const deletedIds = new Set(overlay.deletedRecipeIds || []);
+
+  const itemMap = new Map();
+  for (const item of resolved.items) {
+    const owned = item.id in invOverrides ? Number(invOverrides[item.id]) : Number(item.owned || 0);
+    itemMap.set(item.id, { ...item, owned: clampQty(owned, 0) });
   }
-  return items[0].id;
+  for (const custom of overlay.customItems || []) {
+    const owned = custom.id in invOverrides ? Number(invOverrides[custom.id]) : Number(custom.owned || 0);
+    itemMap.set(custom.id, {
+      ...custom,
+      origin: 'custom',
+      gameId: resolved.gameId,
+      gameName: resolved.gameName,
+      owned: clampQty(owned, 0),
+    });
+  }
+
+  const recipeMap = new Map();
+  for (const recipe of resolved.recipes) {
+    if (deletedIds.has(recipe.id)) continue;
+    recipeMap.set(recipe.id, recipe);
+  }
+  for (const customRec of overlay.customRecipes || []) {
+    if (deletedIds.has(customRec.id)) continue;
+    recipeMap.set(customRec.id, {
+      ...customRec,
+      origin: 'custom',
+      verified: Boolean(customRec.verified),
+      gameId: resolved.gameId,
+      gameName: resolved.gameName,
+    });
+  }
+
+  const projects = Array.isArray(overlay.projects)
+    ? overlay.projects
+    : resolved.starterProjects.map((p) => ({ ...p, goals: p.goals.map((g) => ({ ...g })) }));
+
+  return {
+    items: Array.from(itemMap.values()),
+    recipes: Array.from(recipeMap.values()),
+    projects,
+  };
+}
+
+async function activateGameContext({ gameId, version = null, enabledModIds = [] }, resetTree = true) {
+  const resolved = resolveGameDataset({ gameId, version, enabledModIds });
+  const overlay = await loadGameOverlay(resolved.contextKey);
+  if (overlay.projects === null) {
+    overlay.projects = resolved.starterProjects.map((p) => ({ ...p, goals: p.goals.map((g) => ({ ...g })) }));
+    await saveGameOverlay(overlay);
+  }
+
+  const merged = mergeResolvedWithOverlay(resolved, overlay);
+
+  state.gameContext = {
+    gameId: resolved.gameId,
+    gameName: resolved.gameName,
+    shortName: resolved.shortName,
+    version: resolved.version,
+    versions: resolved.versions,
+    enabledModIds: resolved.enabledModIds,
+    activeMods: resolved.activeMods,
+    availableMods: resolved.availableMods,
+    contextKey: resolved.contextKey,
+    sourceLabel: resolved.sourceLabel,
+    sourceHomeUrl: resolved.sourceHomeUrl,
+    verifiedAt: resolved.verifiedAt,
+    featuredItemId: resolved.featuredItemId,
+  };
+  state.overlay = overlay;
+  state.items = merged.items;
+  state.recipes = merged.recipes;
+  state.projects = merged.projects;
+
+  const modSuffix = resolved.activeMods.length ? ` + ${resolved.activeMods.map((m) => m.name).join(', ')}` : '';
+  state.settings = { ...state.settings, presetName: `${resolved.shortName} ${resolved.version}${modSuffix}` };
+
+  if (resetTree || !state.items.some((i) => i.id === state.tree.targetItemId)) {
+    state.tree = {
+      ...state.tree,
+      targetItemId: resolved.featuredItemId || merged.items[0]?.id || null,
+      targetQty: 1,
+      collapsedNodeIds: [],
+      selectedNodeId: null,
+      selectedItemId: null,
+    };
+  }
+
+  state.filters = {
+    ...state.filters,
+    recipeStation: 'all',
+    recipeCategory: 'all',
+    recipeOrigin: 'all',
+    recipeMultiStepOnly: false,
+  };
+
+  await saveActiveGamePrefs({
+    gameId: resolved.gameId,
+    version: resolved.version,
+    enabledModIds: resolved.enabledModIds,
+  });
+
+  state.health = await checkDatabaseHealth();
 }
 
 export async function initStore() {
-  const workspace = await loadWorkspace();
-  state.items = workspace.items;
-  state.recipes = workspace.recipes;
-  state.projects = workspace.projects;
-  state.settings = workspace.settings || { theme: 'dark', presetName: 'Aetherworks & Ironhearth' };
-  state.health = workspace.health;
-
+  const { activeGame, settings } = await loadActiveGamePrefs();
+  state.settings = settings || { theme: 'dark', presetName: 'Minecraft 1.21' };
   const savedTheme = globalThis.localStorage?.getItem('crafttree_theme');
   applyTheme(savedTheme || state.settings.theme || 'dark');
 
-  state.tree.targetItemId = pickDefaultTreeItem(state.items, state.recipes);
+  await activateGameContext(activeGame, true);
   state.ready = true;
+  notify();
+}
+
+export async function selectGame(gameId, { version = null, enabledModIds = [] } = {}) {
+  await activateGameContext({ gameId, version, enabledModIds }, true);
+  notify();
+}
+
+export async function setGameVersion(version) {
+  await activateGameContext(
+    {
+      gameId: state.gameContext.gameId,
+      version,
+      enabledModIds: state.gameContext.enabledModIds,
+    },
+    false,
+  );
+  notify();
+}
+
+export async function toggleGameMod(modId) {
+  const current = new Set(state.gameContext.enabledModIds || []);
+  if (current.has(modId)) current.delete(modId);
+  else current.add(modId);
+  await activateGameContext(
+    {
+      gameId: state.gameContext.gameId,
+      version: state.gameContext.version,
+      enabledModIds: Array.from(current),
+    },
+    true,
+  );
   notify();
 }
 
@@ -108,7 +243,7 @@ export async function refreshHealth() {
 }
 
 export function setRoute(route) {
-  const allowed = new Set(['dashboard', 'tree', 'recipes', 'resources', 'projects']);
+  const allowed = new Set(['games', 'dashboard', 'tree', 'recipes', 'resources', 'projects']);
   const next = allowed.has(route) ? route : 'dashboard';
   if (state.route !== next) {
     state.route = next;
@@ -161,22 +296,51 @@ export function openItemInTree(itemId, qty = 1) {
   notify();
 }
 
+async function persistOverlay() {
+  state.overlay = await saveGameOverlay(state.overlay);
+  state.health = await checkDatabaseHealth();
+}
+
 export async function upsertItem(rawItem) {
   const validation = validateItem(rawItem);
   if (!validation.valid) {
     throw new Error(validation.errors.join(' '));
   }
-  const item = { ...validation.value, updatedAt: new Date().toISOString() };
-  await saveItem(item);
+  const existingIdx = state.items.findIndex((i) => i.id === validation.value.id);
+  const existing = existingIdx >= 0 ? state.items[existingIdx] : null;
+  const item = {
+    ...validation.value,
+    gameId: state.gameContext.gameId,
+    gameName: state.gameContext.gameName,
+    origin: existing && existing.origin !== 'custom' ? existing.origin : 'custom',
+    updatedAt: new Date().toISOString(),
+  };
 
-  const idx = state.items.findIndex((i) => i.id === item.id);
-  if (idx >= 0) {
+  if (existing && existing.origin !== 'custom') {
+    state.overlay.inventoryOverrides = {
+      ...state.overlay.inventoryOverrides,
+      [item.id]: item.owned,
+    };
+  } else {
+    const customs = [...(state.overlay.customItems || [])];
+    const cIdx = customs.findIndex((c) => c.id === item.id);
+    if (cIdx >= 0) customs[cIdx] = item;
+    else customs.push(item);
+    state.overlay.customItems = customs;
+    state.overlay.inventoryOverrides = {
+      ...state.overlay.inventoryOverrides,
+      [item.id]: item.owned,
+    };
+  }
+
+  await persistOverlay();
+
+  if (existingIdx >= 0) {
     state.items = state.items.map((i) => (i.id === item.id ? item : i));
   } else {
     state.items = [...state.items, item];
   }
   if (!state.tree.targetItemId) state.tree.targetItemId = item.id;
-  state.health = await checkDatabaseHealth();
   notify();
   return item;
 }
@@ -188,29 +352,43 @@ export async function adjustItemStock(itemId, deltaOrValue, isAbsolute = false) 
     ? clampQty(deltaOrValue, 0)
     : clampQty((existing.owned || 0) + Number(deltaOrValue || 0), 0);
   const updated = { ...existing, owned: nextOwned, updatedAt: new Date().toISOString() };
-  await saveItem(updated);
+
+  state.overlay.inventoryOverrides = {
+    ...state.overlay.inventoryOverrides,
+    [itemId]: nextOwned,
+  };
+  await persistOverlay();
+
   state.items = state.items.map((i) => (i.id === itemId ? updated : i));
   notify();
   return updated;
 }
 
 export async function removeItem(itemId) {
+  const item = state.items.find((i) => i.id === itemId);
+  if (item && item.origin !== 'custom') {
+    throw new Error('Official database items cannot be deleted. You can reset stock to 0 instead.');
+  }
   const usedInRecipe = state.recipes.find(
     (r) => r.outputItemId === itemId || (r.ingredients || []).some((ing) => ing.itemId === itemId),
   );
   if (usedInRecipe) {
     throw new Error(`Cannot delete: this resource is used in recipe "${usedInRecipe.name}".`);
   }
-  await deleteItem(itemId);
-  state.items = state.items.filter((i) => i.id !== itemId);
-  state.projects = state.projects.map((proj) => ({
+
+  state.overlay.customItems = (state.overlay.customItems || []).filter((i) => i.id !== itemId);
+  delete state.overlay.inventoryOverrides[itemId];
+  state.overlay.projects = (state.overlay.projects || []).map((proj) => ({
     ...proj,
     goals: (proj.goals || []).filter((g) => g.itemId !== itemId),
   }));
+  await persistOverlay();
+
+  state.items = state.items.filter((i) => i.id !== itemId);
+  state.projects = state.overlay.projects;
   if (state.tree.targetItemId === itemId) {
-    state.tree.targetItemId = pickDefaultTreeItem(state.items, state.recipes);
+    state.tree.targetItemId = state.gameContext.featuredItemId || state.items[0]?.id || null;
   }
-  state.health = await checkDatabaseHealth();
   notify();
 }
 
@@ -228,8 +406,25 @@ export async function upsertRecipe(rawRecipe) {
     throw new Error(`Circular dependency detected: ${names.join(' → ')}.`);
   }
 
-  const recipe = { ...candidate, updatedAt: new Date().toISOString() };
-  await saveRecipe(recipe);
+  const outputItem = state.items.find((i) => i.id === candidate.outputItemId);
+  const recipe = {
+    ...candidate,
+    itemName: outputItem?.name || candidate.name,
+    gameId: state.gameContext.gameId,
+    gameName: state.gameContext.gameName,
+    gameVersion: `${state.gameContext.version} (Custom)`,
+    origin: 'custom',
+    verified: false,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const customs = [...(state.overlay.customRecipes || [])];
+  const cIdx = customs.findIndex((r) => r.id === recipe.id);
+  if (cIdx >= 0) customs[cIdx] = recipe;
+  else customs.push(recipe);
+  state.overlay.customRecipes = customs;
+  state.overlay.deletedRecipeIds = (state.overlay.deletedRecipeIds || []).filter((id) => id !== recipe.id);
+  await persistOverlay();
 
   const idx = state.recipes.findIndex((r) => r.id === recipe.id);
   if (idx >= 0) {
@@ -237,15 +432,21 @@ export async function upsertRecipe(rawRecipe) {
   } else {
     state.recipes = [...state.recipes, recipe];
   }
-  state.health = await checkDatabaseHealth();
   notify();
   return recipe;
 }
 
 export async function removeRecipe(recipeId) {
-  await deleteRecipe(recipeId);
+  const customOnly = (state.overlay.customRecipes || []).some((r) => r.id === recipeId);
+  if (customOnly) {
+    state.overlay.customRecipes = state.overlay.customRecipes.filter((r) => r.id !== recipeId);
+  }
+  if (!state.overlay.deletedRecipeIds.includes(recipeId)) {
+    state.overlay.deletedRecipeIds = [...state.overlay.deletedRecipeIds, recipeId];
+  }
+  await persistOverlay();
+
   state.recipes = state.recipes.filter((r) => r.id !== recipeId);
-  state.health = await checkDatabaseHealth();
   notify();
 }
 
@@ -254,11 +455,15 @@ export async function executeCraft(recipeId, count = 1, projectId = null) {
   if (!recipe) throw new Error('Recipe not found.');
   const { updatedItems, deltas } = applyCraftToInventory(recipe, count, state.items);
 
-  const changedItems = updatedItems.filter((item) => deltas[item.id]);
-  await saveItemsBulk(changedItems);
+  for (const [itemId] of Object.entries(deltas)) {
+    const updatedItem = updatedItems.find((i) => i.id === itemId);
+    if (updatedItem) {
+      state.overlay.inventoryOverrides[itemId] = updatedItem.owned;
+    }
+  }
+
   state.items = updatedItems;
 
-  // If executing within a project and the crafted output matches a goal, increment completedQty
   if (projectId) {
     const proj = state.projects.find((p) => p.id === projectId);
     if (proj) {
@@ -279,13 +484,13 @@ export async function executeCraft(recipeId, count = 1, projectId = null) {
           status: allDone ? 'completed' : proj.status,
           updatedAt: new Date().toISOString(),
         };
-        await saveProject(updatedProj);
         state.projects = state.projects.map((p) => (p.id === proj.id ? updatedProj : p));
+        state.overlay.projects = state.projects;
       }
     }
   }
 
-  state.health = await checkDatabaseHealth();
+  await persistOverlay();
   notify();
   return { recipe, count, produced: (recipe.outputQty || 1) * Math.max(1, Math.floor(count)) };
 }
@@ -297,15 +502,14 @@ export async function upsertProject(rawProject) {
     throw new Error(validation.errors.join(' '));
   }
   const project = { ...validation.value, updatedAt: new Date().toISOString() };
-  await saveProject(project);
-
   const idx = state.projects.findIndex((p) => p.id === project.id);
   if (idx >= 0) {
     state.projects = state.projects.map((p) => (p.id === project.id ? project : p));
   } else {
     state.projects = [project, ...state.projects];
   }
-  state.health = await checkDatabaseHealth();
+  state.overlay.projects = state.projects;
+  await persistOverlay();
   notify();
   return project;
 }
@@ -323,51 +527,39 @@ export async function updateProjectGoalProgress(projectId, itemId, nextCompleted
     status: allDone ? 'completed' : proj.status === 'completed' ? 'active' : proj.status,
     updatedAt: new Date().toISOString(),
   };
-  await saveProject(updated);
   state.projects = state.projects.map((p) => (p.id === projectId ? updated : p));
+  state.overlay.projects = state.projects;
+  await persistOverlay();
   notify();
   return updated;
 }
 
 export async function removeProject(projectId) {
-  await deleteProject(projectId);
   state.projects = state.projects.filter((p) => p.id !== projectId);
-  state.health = await checkDatabaseHealth();
+  state.overlay.projects = state.projects;
+  await persistOverlay();
   notify();
 }
 
-export async function loadPreset(presetId) {
-  const workspace = await resetToPreset(presetId);
-  state.items = workspace.items;
-  state.recipes = workspace.recipes;
-  state.projects = workspace.projects;
-  state.settings = { ...workspace.settings, theme: state.settings.theme };
-  state.health = workspace.health;
-  state.tree.targetItemId = pickDefaultTreeItem(state.items, state.recipes);
-  state.tree.collapsedNodeIds = [];
-  state.tree.selectedNodeId = null;
-  state.tree.selectedItemId = null;
-  await saveSettings(state.settings);
-  notify();
-}
-
-export async function resetBlankWorkspace() {
-  const workspace = await clearWorkspace();
-  state.items = [];
-  state.recipes = [];
-  state.projects = [];
-  state.settings = { ...workspace.settings, theme: state.settings.theme };
-  state.health = workspace.health;
-  state.tree.targetItemId = null;
-  state.tree.collapsedNodeIds = [];
-  state.tree.selectedNodeId = null;
-  state.tree.selectedItemId = null;
-  await saveSettings(state.settings);
+export async function resetCurrentGameContext() {
+  await clearGameOverlay(state.gameContext.contextKey);
+  await activateGameContext(
+    {
+      gameId: state.gameContext.gameId,
+      version: state.gameContext.version,
+      enabledModIds: state.gameContext.enabledModIds,
+    },
+    true,
+  );
   notify();
 }
 
 export function getExportJson() {
   return exportWorkspaceJson({
+    gameId: state.gameContext.gameId,
+    gameName: state.gameContext.gameName,
+    version: state.gameContext.version,
+    enabledModIds: state.gameContext.enabledModIds,
     items: state.items,
     recipes: state.recipes,
     projects: state.projects,
@@ -376,15 +568,45 @@ export function getExportJson() {
 }
 
 export async function importJson(jsonString) {
-  const result = await importWorkspaceJson(jsonString);
-  state.items = result.items;
-  state.recipes = result.recipes;
-  state.projects = result.projects;
-  state.settings = result.settings;
-  state.health = result.health;
-  applyTheme(state.settings.theme || 'dark');
-  state.tree.targetItemId = pickDefaultTreeItem(state.items, state.recipes);
-  state.tree.collapsedNodeIds = [];
+  const result = parseAndValidateImportJson(jsonString);
+  const resolved = resolveGameDataset({
+    gameId: state.gameContext.gameId,
+    version: state.gameContext.version,
+    enabledModIds: state.gameContext.enabledModIds,
+  });
+  const officialItemIds = new Set(resolved.items.map((i) => i.id));
+  const officialRecipeIds = new Set(resolved.recipes.map((r) => r.id));
+
+  for (const item of result.items) {
+    state.overlay.inventoryOverrides[item.id] = item.owned;
+    if (!officialItemIds.has(item.id)) {
+      state.overlay.customItems = [
+        ...(state.overlay.customItems || []).filter((c) => c.id !== item.id),
+        { ...item, origin: 'custom' },
+      ];
+    }
+  }
+  for (const rec of result.recipes) {
+    if (!officialRecipeIds.has(rec.id)) {
+      state.overlay.customRecipes = [
+        ...(state.overlay.customRecipes || []).filter((c) => c.id !== rec.id),
+        { ...rec, origin: 'custom', verified: false },
+      ];
+    }
+  }
+  if (result.projects.length > 0) {
+    state.overlay.projects = result.projects;
+  }
+
+  await persistOverlay();
+  await activateGameContext(
+    {
+      gameId: state.gameContext.gameId,
+      version: state.gameContext.version,
+      enabledModIds: state.gameContext.enabledModIds,
+    },
+    false,
+  );
   notify();
   return result;
 }

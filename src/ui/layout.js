@@ -4,7 +4,11 @@ import { icon } from './icons.js';
 export function renderAppShell(state) {
   const activeProjectsCount = state.projects.filter((p) => p.status !== 'completed').length;
   const isLight = state.settings.theme === 'light';
+  const ctx = state.gameContext;
+  const modActive = (ctx.enabledModIds || []).length > 0;
+
   const navItems = [
+    { id: 'games', label: 'Games & Mods', icon: 'spark', badge: 5 },
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', badge: null },
     { id: 'tree', label: 'Crafting Tree', icon: 'tree', badge: null },
     { id: 'recipes', label: 'Recipes', icon: 'recipes', badge: state.recipes.length },
@@ -25,7 +29,7 @@ export function renderAppShell(state) {
         </span>
         <span class="brand-text">
           <span class="brand-name">CraftTree</span>
-          <span class="brand-tag">Blueprint &amp; Planner</span>
+          <span class="brand-tag">Official Game Databases</span>
         </span>
       </a>
 
@@ -53,12 +57,43 @@ export function renderAppShell(state) {
 
       <div class="sidebar-footer">
         <div class="preset-pill">
-          <span class="preset-pill-label">Active Dataset</span>
-          <span class="preset-pill-name">${escapeHtml(state.settings.presetName || 'Custom Workspace')}</span>
+          <span class="preset-pill-label">Active Database</span>
+          <span class="preset-pill-name">${escapeHtml(ctx.shortName || ctx.gameName)}</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            ${
+              ctx.versions?.length > 1
+                ? `<select id="sidebar-version-select" class="select" style="min-height:28px;padding:2px 6px;font-size:11.5px" aria-label="Select game version">
+                    ${ctx.versions
+                      .map(
+                        (v) =>
+                          `<option value="${escapeHtml(v.id)}" ${v.id === ctx.version ? 'selected' : ''}>v${escapeHtml(v.id)}</option>`,
+                      )
+                      .join('')}
+                  </select>`
+                : `<span class="badge mono">v${escapeHtml(ctx.version)}</span>`
+            }
+            ${
+              ctx.availableMods?.length > 0
+                ? ctx.availableMods
+                    .map((mod) => {
+                      const on = (ctx.enabledModIds || []).includes(mod.id);
+                      return `<button type="button" class="btn btn-sm ${on ? 'btn-danger' : ''}" style="height:26px;font-size:11px;padding:0 8px" data-toggle-mod="${escapeHtml(mod.id)}">
+                        ${on ? '✓ ' : '+ '}${escapeHtml(mod.name)}
+                      </button>`;
+                    })
+                    .join('')
+                : ''
+            }
+          </div>
+          ${
+            modActive
+              ? `<span class="muted" style="font-size:10.5px;margin-top:4px">Mod compatibility active · Overrides labeled</span>`
+              : ''
+          }
         </div>
         <button type="button" class="btn btn-sm" data-action="open-data-menu">
           ${icon('download', 'icon icon-sm')}
-          <span>Export / Presets</span>
+          <span>Export / Reset</span>
         </button>
       </div>
     </aside>
@@ -75,7 +110,7 @@ export function renderAppShell(state) {
               type="search"
               id="global-search-input"
               class="search-input"
-              placeholder="Search recipes, items, or resources…"
+              placeholder="Search ${escapeHtml(ctx.shortName)} recipes &amp; items…"
               value="${escapeHtml(state.globalSearch)}"
               aria-label="Search recipes and resources"
             />
@@ -83,7 +118,11 @@ export function renderAppShell(state) {
           </div>
         </div>
         <div class="topbar-right">
-          <div class="db-status-pill" title="Database persistence status (${state.health?.recordCount ?? 0} records, ${state.health?.latencyMs ?? 0}ms)">
+          <a href="#/games" class="btn btn-sm context-pill-btn" title="Switch game or mod database">
+            <span class="mono" style="font-weight:600">${escapeHtml(ctx.shortName)} ${escapeHtml(ctx.version)}</span>
+            ${modActive ? `<span class="badge badge-missing" style="font-size:10px;padding:1px 6px">+${ctx.activeMods[0].name.split(' ')[0]}</span>` : ''}
+          </a>
+          <div class="db-status-pill" title="Database persistence status (${state.health?.recordCount ?? 0} saved game contexts, ${state.health?.latencyMs ?? 0}ms)">
             <span class="db-dot ${dbConnected ? '' : 'offline'}"></span>
             <span class="db-label-text">${dbText}</span>
           </div>

@@ -2,9 +2,6 @@ import { APP_CONFIG } from '../config/env.js';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-/**
- * Escapes text safely for insertion into HTML templates.
- */
 export function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -14,16 +11,13 @@ export function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-/**
- * Clamps a numeric quantity to a safe non-negative integer or finite number.
- */
 export function clampQty(value, min = 0, max = APP_CONFIG.maxQuantity) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
   return Math.max(min, Math.min(max, Math.round(num * 100) / 100));
 }
 
-export function sanitizeText(value, maxLength = 120) {
+export function sanitizeText(value, maxLength = 140) {
   return String(value ?? '')
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .trim()
@@ -44,9 +38,6 @@ export function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
-/**
- * Strips prototype-pollution keys recursively from parsed JSON.
- */
 export function stripDangerousKeys(input) {
   if (Array.isArray(input)) {
     return input.map((item) => stripDangerousKeys(item));
@@ -62,15 +53,25 @@ export function stripDangerousKeys(input) {
   return clean;
 }
 
+function sanitizeSafeUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return null;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function validateItem(raw) {
   const errors = [];
   if (!isPlainObject(raw)) {
     return { valid: false, errors: ['Item must be an object.'], value: null };
   }
-  const name = sanitizeText(raw.name, 80);
+  const name = sanitizeText(raw.name, 90);
   if (!name) errors.push('Item name is required.');
 
-  const id = sanitizeText(raw.id || generateId('item'), 64);
+  const id = sanitizeText(raw.id || generateId('item'), 80);
   const category = sanitizeText(raw.category || 'Material', 40);
   const rarity = ['common', 'uncommon', 'rare', 'epic', 'legendary'].includes(raw.rarity)
     ? raw.rarity
@@ -93,6 +94,13 @@ export function validateItem(raw) {
       owned,
       icon,
       description,
+      gameId: raw.gameId ? sanitizeText(raw.gameId, 40) : undefined,
+      gameName: raw.gameName ? sanitizeText(raw.gameName, 60) : undefined,
+      modId: raw.modId ? sanitizeText(raw.modId, 40) : null,
+      modName: raw.modName ? sanitizeText(raw.modName, 60) : null,
+      origin: sanitizeText(raw.origin || 'custom', 24) || 'custom',
+      progressionStage: raw.progressionStage ? sanitizeText(raw.progressionStage, 60) : null,
+      enchantingInfo: raw.enchantingInfo ? sanitizeText(raw.enchantingInfo, 220) : null,
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
     },
   };
@@ -103,9 +111,9 @@ export function validateRecipe(raw, knownItemIds = null) {
   if (!isPlainObject(raw)) {
     return { valid: false, errors: ['Recipe must be an object.'], value: null };
   }
-  const id = sanitizeText(raw.id || generateId('rec'), 64);
-  const name = sanitizeText(raw.name, 90);
-  const outputItemId = sanitizeText(raw.outputItemId, 64);
+  const id = sanitizeText(raw.id || generateId('rec'), 80);
+  const name = sanitizeText(raw.name, 100);
+  const outputItemId = sanitizeText(raw.outputItemId, 80);
   const outputQty = clampQty(raw.outputQty ?? 1, 1);
 
   if (!outputItemId) errors.push('Output item is required.');
@@ -121,7 +129,7 @@ export function validateRecipe(raw, knownItemIds = null) {
   const seenIng = new Set();
   for (const ing of rawIngredients) {
     if (!isPlainObject(ing)) continue;
-    const itemId = sanitizeText(ing.itemId, 64);
+    const itemId = sanitizeText(ing.itemId, 80);
     const qty = clampQty(ing.qty ?? 1, 1);
     if (!itemId) continue;
     if (knownItemIds && !knownItemIds.has(itemId)) {
@@ -144,7 +152,7 @@ export function validateRecipe(raw, knownItemIds = null) {
   if (Array.isArray(raw.byproducts)) {
     for (const bp of raw.byproducts) {
       if (!isPlainObject(bp)) continue;
-      const itemId = sanitizeText(bp.itemId, 64);
+      const itemId = sanitizeText(bp.itemId, 80);
       const qty = clampQty(bp.qty ?? 1, 1);
       if (!itemId) continue;
       if (knownItemIds && !knownItemIds.has(itemId)) continue;
@@ -159,8 +167,8 @@ export function validateRecipe(raw, knownItemIds = null) {
         .slice(0, 20)
     : [];
 
-  const station = sanitizeText(raw.station || 'Workbench', 50) || 'Workbench';
-  const craftTimeSec = clampQty(raw.craftTimeSec ?? 10, 0, 86400);
+  const station = sanitizeText(raw.station || 'Workbench', 60) || 'Workbench';
+  const craftTimeSec = clampQty(raw.craftTimeSec ?? 0, 0, 86400);
   const category = sanitizeText(raw.category || 'General', 40) || 'General';
   const notes = sanitizeText(raw.notes || '', 400);
 
@@ -171,6 +179,8 @@ export function validateRecipe(raw, knownItemIds = null) {
     value: {
       id,
       name: name || `${outputItemId} Recipe`,
+      itemId: sanitizeText(raw.itemId || outputItemId, 80),
+      itemName: sanitizeText(raw.itemName || name || outputItemId, 100),
       outputItemId,
       outputQty,
       station,
@@ -180,6 +190,17 @@ export function validateRecipe(raw, knownItemIds = null) {
       byproducts,
       steps,
       notes,
+      gameId: raw.gameId ? sanitizeText(raw.gameId, 40) : undefined,
+      gameName: raw.gameName ? sanitizeText(raw.gameName, 60) : undefined,
+      modId: raw.modId ? sanitizeText(raw.modId, 40) : null,
+      modName: raw.modName ? sanitizeText(raw.modName, 60) : null,
+      gameVersion: raw.gameVersion ? sanitizeText(raw.gameVersion, 50) : 'Custom',
+      sourceUrl: sanitizeSafeUrl(raw.sourceUrl),
+      verifiedAt: raw.verifiedAt ? sanitizeText(raw.verifiedAt, 20) : new Date().toISOString().slice(0, 10),
+      verified: Boolean(raw.verified),
+      origin: sanitizeText(raw.origin || 'custom', 24) || 'custom',
+      progressionStage: raw.progressionStage ? sanitizeText(raw.progressionStage, 60) : null,
+      enchantingInfo: raw.enchantingInfo ? sanitizeText(raw.enchantingInfo, 220) : null,
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
     },
   };
@@ -190,7 +211,7 @@ export function validateProject(raw, knownItemIds = null) {
   if (!isPlainObject(raw)) {
     return { valid: false, errors: ['Project must be an object.'], value: null };
   }
-  const id = sanitizeText(raw.id || generateId('proj'), 64);
+  const id = sanitizeText(raw.id || generateId('proj'), 80);
   const name = sanitizeText(raw.name, 90);
   if (!name) errors.push('Project name is required.');
 
@@ -202,16 +223,12 @@ export function validateProject(raw, knownItemIds = null) {
   const goals = [];
   for (const g of rawGoals) {
     if (!isPlainObject(g)) continue;
-    const itemId = sanitizeText(g.itemId, 64);
+    const itemId = sanitizeText(g.itemId, 80);
     const targetQty = clampQty(g.targetQty ?? 1, 1);
     const completedQty = clampQty(g.completedQty ?? 0, 0, targetQty);
     if (!itemId) continue;
     if (knownItemIds && !knownItemIds.has(itemId)) continue;
-    goals.push({
-      itemId,
-      targetQty,
-      completedQty,
-    });
+    goals.push({ itemId, targetQty, completedQty });
   }
   if (goals.length === 0) {
     errors.push('At least one valid crafting goal is required.');
@@ -234,9 +251,6 @@ export function validateProject(raw, knownItemIds = null) {
   };
 }
 
-/**
- * Validates and sanitizes an imported workspace JSON payload safely.
- */
 export function validateWorkspacePayload(rawPayload) {
   const errors = [];
   if (!isPlainObject(rawPayload)) {
@@ -308,6 +322,12 @@ export function validateWorkspacePayload(rawPayload) {
   return {
     valid: true,
     errors,
-    value: { items, recipes, projects, settings },
+    value: {
+      items,
+      recipes,
+      projects,
+      settings,
+      gameContext: isPlainObject(clean.gameContext) ? clean.gameContext : null,
+    },
   };
 }

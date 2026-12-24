@@ -359,6 +359,39 @@ export function renderTreeView(container, state, { onOpenEditRecipe, onOpenNewRe
                         </ol>`
                       : ''
                   }
+                  ${
+                    selectedRecipe.diffSummary?.length
+                      ? `<div class="diff-box">
+                          <div class="field-label" style="color:var(--status-partial)">Mod Diff (${escapeHtml(selectedRecipe.modName || 'Mod')})</div>
+                          <ul style="margin:4px 0 0;padding-left:16px;font-size:11.5px">
+                            ${selectedRecipe.diffSummary.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}
+                          </ul>
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    selectedRecipe.versionDiff?.changes?.length
+                      ? `<div class="diff-box version">
+                          <div class="field-label" style="color:var(--status-craftable)">Diff vs ${escapeHtml(selectedRecipe.versionDiff.comparedVersion)}</div>
+                          <ul style="margin:4px 0 0;padding-left:16px;font-size:11.5px">
+                            ${selectedRecipe.versionDiff.changes.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}
+                          </ul>
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    selectedRecipe.enchantingInfo || selectedItem?.enchantingInfo
+                      ? `<div class="muted" style="font-size:11.5px"><strong>Enchanting:</strong> ${escapeHtml(selectedRecipe.enchantingInfo || selectedItem.enchantingInfo)}</div>`
+                      : ''
+                  }
+                  ${
+                    selectedRecipe.sourceUrl
+                      ? `<div style="font-size:11.5px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                          <span class="muted mono">${selectedRecipe.verified ? `Verified ${escapeHtml(selectedRecipe.verifiedAt)}` : 'Unverified'}</span>
+                          <a href="${escapeHtml(selectedRecipe.sourceUrl)}" target="_blank" rel="noopener noreferrer" class="source-link">Source ↗</a>
+                        </div>`
+                      : ''
+                  }
                   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
                     <button type="button" class="btn btn-sm btn-primary" data-insp-craft ${canCraftRecipe(selectedRecipe, 1, state.items).canCraft ? '' : 'disabled'}>
                       ${icon('hammer', 'icon icon-sm')}

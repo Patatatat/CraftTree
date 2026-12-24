@@ -26,8 +26,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run unit tests
-        run: node --test tests/engine.test.mjs
+      - name: Run unit and database integrity tests
+        run: node --test tests/engine.test.mjs tests/databases.test.mjs
 
       - name: Run privacy and secret audit
         run: node scripts/privacy-audit.mjs

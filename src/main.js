@@ -5,8 +5,11 @@ import {
   setRoute,
   toggleTheme,
   setGlobalSearch,
+  setGameVersion,
+  toggleGameMod,
 } from './state/store.js';
 import { renderAppShell } from './ui/layout.js';
+import { renderGamesView } from './ui/gamesView.js';
 import { renderDashboardView } from './ui/dashboardView.js';
 import { renderTreeView } from './ui/treeView.js';
 import { renderRecipesView, openRecipeModal } from './ui/recipesView.js';
@@ -20,7 +23,7 @@ const appRoot = document.getElementById('app');
 
 function parseRouteFromHash() {
   const raw = (globalThis.location.hash || '#/dashboard').replace(/^#\/?/, '').split('?')[0];
-  if (['dashboard', 'tree', 'recipes', 'resources', 'projects'].includes(raw)) {
+  if (['games', 'dashboard', 'tree', 'recipes', 'resources', 'projects'].includes(raw)) {
     return raw;
   }
   return 'dashboard';
@@ -31,14 +34,7 @@ function renderActiveView(state) {
   if (!container) return;
 
   const callbacks = {
-    onOpenNewRecipe: () => {
-      if (state.items.length === 0) {
-        showToast('Add a resource in the Resources tab first.', 'info');
-        globalThis.location.hash = '#/resources';
-        return;
-      }
-      openRecipeModal(null);
-    },
+    onOpenNewRecipe: () => openRecipeModal(null),
     onOpenEditRecipe: (recipe) => openRecipeModal(recipe),
     onOpenNewProject: () => {
       if (state.items.length === 0) {
@@ -50,7 +46,9 @@ function renderActiveView(state) {
     },
   };
 
-  if (state.route === 'tree') {
+  if (state.route === 'games') {
+    renderGamesView(container, state);
+  } else if (state.route === 'tree') {
     renderTreeView(container, state, callbacks);
   } else if (state.route === 'recipes') {
     renderRecipesView(container, state);
@@ -72,7 +70,6 @@ function render(state) {
   appRoot.innerHTML = renderAppShell(state);
   if (drawerOpen) appRoot.classList.add('drawer-open');
 
-  // Shell events
   appRoot.querySelector('[data-action="toggle-drawer"]')?.addEventListener('click', () => {
     appRoot.classList.toggle('drawer-open');
   });
@@ -92,12 +89,21 @@ function render(state) {
     openDataManagementModal();
   });
   appRoot.querySelector('[data-action="new-recipe"]')?.addEventListener('click', () => {
-    if (state.items.length === 0) {
-      showToast('Add a resource in the Resources tab first.', 'info');
-      globalThis.location.hash = '#/resources';
-      return;
-    }
     openRecipeModal(null);
+  });
+
+  appRoot.querySelector('#sidebar-version-select')?.addEventListener('change', async (e) => {
+    await setGameVersion(e.target.value);
+    showToast(`Switched to version ${e.target.value}.`, 'info');
+  });
+
+  appRoot.querySelectorAll('[data-toggle-mod]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const modId = btn.getAttribute('data-toggle-mod');
+      await toggleGameMod(modId);
+      const on = getState().gameContext.enabledModIds.includes(modId);
+      showToast(`${on ? 'Enabled' : 'Disabled'} ${modId} mod.`, 'info');
+    });
   });
 
   const searchInput = appRoot.querySelector('#global-search-input');

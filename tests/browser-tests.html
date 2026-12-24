@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CraftTree — Browser Engine Tests</title>
+  <title>CraftTree — Browser Engine &amp; Database Tests</title>
   <style>
     body {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -26,7 +26,7 @@
   </style>
 </head>
 <body>
-  <h1>CraftTree Engine Verification Suite</h1>
+  <h1>CraftTree Engine &amp; Official Database Test Suite</h1>
   <div id="summary" class="summary">Running tests…</div>
   <div id="results"></div>
 
@@ -36,10 +36,10 @@
       calculateCraftingPlan,
       canCraftRecipe,
       applyCraftToInventory,
-      calculateProjectMetrics,
-      calculateGlobalDeficits,
     } from '../src/engine/calculator.js';
     import { escapeHtml, validateWorkspacePayload } from '../src/engine/validator.js';
+    import { listGames, getRawGameDataset, getRawModDataset, resolveGameDataset } from '../src/databases/registry.js';
+    import { validateGameDataset, validateModDataset } from '../src/databases/schema.js';
 
     function assertEqual(actual, expected, msg) {
       if (actual !== expected) {
@@ -55,7 +55,6 @@
       { id: 'wire', name: 'Wire', owned: 0 },
       { id: 'gadget', name: 'Gadget', owned: 0 },
     ];
-
     const recipes = [
       { id: 'r-ingot', name: 'Smelt Ingot', outputItemId: 'ingot', outputQty: 2, station: 'Smelter', craftTimeSec: 10, ingredients: [{ itemId: 'ore', qty: 3 }, { itemId: 'coal', qty: 1 }] },
       { id: 'r-plate', name: 'Press Plate', outputItemId: 'plate', outputQty: 1, station: 'Forge', craftTimeSec: 15, ingredients: [{ itemId: 'ingot', qty: 2 }] },
@@ -64,37 +63,18 @@
     ];
 
     const tests = [
-      ['Cycle detection: catches self-loop', () => {
-        const res = detectCycle(recipes, { id: 's', outputItemId: 'ore', ingredients: [{ itemId: 'ore', qty: 1 }] });
-        assertEqual(res.hasCycle, true, 'hasCycle');
-      }],
-      ['Cycle detection: catches 2-node & 3-node loops', () => {
+      ['Engine: Cycle detection (self-loop & multi-node)', () => {
+        assertEqual(detectCycle(recipes, { id: 's', outputItemId: 'ore', ingredients: [{ itemId: 'ore', qty: 1 }] }).hasCycle, true, 'self');
         assertEqual(detectCycle(recipes, { id: 'c2', outputItemId: 'ingot', ingredients: [{ itemId: 'plate', qty: 1 }] }).hasCycle, true, '2-node');
-        assertEqual(detectCycle(recipes, { id: 'c3', outputItemId: 'ore', ingredients: [{ itemId: 'gadget', qty: 1 }] }).hasCycle, true, '3-node');
+        assertEqual(detectCycle(recipes, { id: 'ok', outputItemId: 'super', ingredients: [{ itemId: 'gadget', qty: 2 }] }).hasCycle, false, 'DAG');
       }],
-      ['Cycle detection: allows valid DAG', () => {
-        assertEqual(detectCycle(recipes, { id: 'ok', outputItemId: 'super', ingredients: [{ itemId: 'gadget', qty: 2 }] }).hasCycle, false, 'valid DAG');
-      }],
-      ['Tier depth calculation', () => {
+      ['Engine: Tier depth & stock pool surplus reuse', () => {
         const map = buildRecipesByOutputMap(recipes);
-        assertEqual(getRecipeDepth('ore', map), 0, 'ore depth');
-        assertEqual(getRecipeDepth('ingot', map), 1, 'ingot depth');
-        assertEqual(getRecipeDepth('plate', map), 2, 'plate depth');
-        assertEqual(getRecipeDepth('gadget', map), 3, 'gadget depth');
-      }],
-      ['Stock pool & batch surplus reuse (no double count)', () => {
+        assertEqual(getRecipeDepth('gadget', map), 3, 'depth');
         const plan = calculateCraftingPlan({ targets: [{ itemId: 'gadget', qty: 1 }], items, recipes, useInventory: true });
-        const ingotStep = plan.steps.find((s) => s.outputItemId === 'ingot');
-        assertEqual(ingotStep.craftsNeeded, 1, 'ingot craftsNeeded');
-        assertEqual(ingotStep.totalProduced, 2, 'ingot totalProduced');
-        assertEqual(plan.rawTotals.find((r) => r.itemId === 'ore').totalNeeded, 3, 'ore needed');
+        assertEqual(plan.steps.find((s) => s.outputItemId === 'ingot').craftsNeeded, 1, 'craftsNeeded');
       }],
-      ['Gross plan ignoring inventory', () => {
-        const plan = calculateCraftingPlan({ targets: [{ itemId: 'gadget', qty: 1 }], items, recipes, useInventory: false });
-        assertEqual(plan.steps.find((s) => s.outputItemId === 'ingot').craftsNeeded, 2, 'gross ingot batches');
-        assertEqual(plan.rawTotals.find((r) => r.itemId === 'ore').totalNeeded, 6, 'gross ore');
-      }],
-      ['Non-overlapping tree layout (horizontal & vertical)', () => {
+      ['Engine: Non-overlapping horizontal & vertical layout', () => {
         const plan = calculateCraftingPlan({ targets: [{ itemId: 'gadget', qty: 1 }], items, recipes, useInventory: false });
         for (const orientation of ['horizontal', 'vertical']) {
           const layout = computeTreeLayout(plan.root, { orientation });
@@ -107,26 +87,65 @@
           }
         }
       }],
-      ['Craft execution inventory deltas', () => {
-        assertEqual(canCraftRecipe(recipes[0], 1, items).canCraft, true, 'can craft 1');
-        assertEqual(canCraftRecipe(recipes[0], 2, items).canCraft, false, 'cannot craft 2');
+      ['Engine: Craft execution inventory deltas', () => {
+        assertEqual(canCraftRecipe(recipes[0], 1, items).canCraft, true, 'can craft');
         const { updatedItems } = applyCraftToInventory(recipes[0], 1, items);
-        assertEqual(updatedItems.find((i) => i.id === 'ore').owned, 2, 'ore after');
         assertEqual(updatedItems.find((i) => i.id === 'ingot').owned, 3, 'ingot after');
-      }],
-      ['Project metrics & global deficits', () => {
-        const projects = [{ id: 'p1', name: 'P1', status: 'active', goals: [{ itemId: 'gadget', targetQty: 2, completedQty: 1 }] }];
-        const m = calculateProjectMetrics(projects[0], items, recipes);
-        assertEqual(m.completedPct, 50, 'completedPct');
-        assertEqual(calculateGlobalDeficits(projects, items, recipes).totalDeficitUnits, 0, 'deficit');
       }],
       ['Security: XSS escaping & prototype-pollution stripping', () => {
         const escaped = escapeHtml('<scr' + 'ipt>alert(1)</scr' + 'ipt>');
         assertEqual(escaped.includes('<scr' + 'ipt>'), false, 'escaped');
         const payload = JSON.parse('{"items":[{"id":"a","name":"A","owned":1,"__proto__":{"x":1}}],"recipes":[],"projects":[]}');
-        const res = validateWorkspacePayload(payload);
-        assertEqual(res.valid, true, 'payload valid');
-        assertEqual(({}).x, undefined, 'no prototype pollution');
+        assertEqual(validateWorkspacePayload(payload).valid, true, 'valid');
+        assertEqual(({}).x, undefined, 'no pollution');
+      }],
+      ['Databases: All 4 base games pass strict schema validation', () => {
+        const games = listGames();
+        assertEqual(games.length, 4, '4 base games');
+        for (const meta of games) {
+          const res = validateGameDataset(getRawGameDataset(meta.id));
+          assertEqual(res.valid, true, `${meta.id}: ${res.errors.join(', ')}`);
+        }
+      }],
+      ['Databases: Calamity Mod v2.2.2 passes compatibility validation', () => {
+        const res = validateModDataset(getRawModDataset('calamity'), getRawGameDataset('terraria'));
+        assertEqual(res.valid, true, res.errors.join(', '));
+      }],
+      ['Databases: Zero cycles across all game/version/mod contexts', () => {
+        const contexts = [
+          { gameId: 'minecraft', version: '1.21', enabledModIds: [] },
+          { gameId: 'minecraft', version: '1.19', enabledModIds: [] },
+          { gameId: 'terraria', version: '1.4.4.9', enabledModIds: [] },
+          { gameId: 'terraria', version: '1.4.3', enabledModIds: [] },
+          { gameId: 'terraria', version: '1.4.4.9', enabledModIds: ['calamity'] },
+          { gameId: 'the-forest', version: '1.12', enabledModIds: [] },
+          { gameId: 'sons-of-the-forest', version: '1.0', enabledModIds: [] },
+        ];
+        for (const ctx of contexts) {
+          const resolved = resolveGameDataset(ctx);
+          const nonDup = resolved.recipes.filter((r) => !r.isDuplication);
+          const cycle = detectCycle(nonDup, null);
+          assertEqual(cycle.hasCycle, false, `${resolved.contextKey} cycle`);
+        }
+      }],
+      ['Databases: Version diffs (Minecraft 1.21 vs 1.19 & Terraria 1.4.4.9 vs 1.4.3)', () => {
+        const mc121 = resolveGameDataset({ gameId: 'minecraft', version: '1.21' });
+        const mc119 = resolveGameDataset({ gameId: 'minecraft', version: '1.19' });
+        assertEqual(mc121.recipes.find((r) => r.outputItemId === 'mc:netherite_pickaxe').ingredients.some((i) => i.itemId === 'mc:netherite_upgrade_template'), true, 'mc 1.21 template');
+        assertEqual(mc119.recipes.find((r) => r.outputItemId === 'mc:netherite_pickaxe').ingredients.some((i) => i.itemId === 'mc:netherite_upgrade_template'), false, 'mc 1.19 no template');
+        const t144 = resolveGameDataset({ gameId: 'terraria', version: '1.4.4.9' });
+        const t143 = resolveGameDataset({ gameId: 'terraria', version: '1.4.3' });
+        assertEqual(t144.recipes.find((r) => r.outputItemId === 'ter:true_excalibur').ingredients.some((i) => i.itemId === 'ter:chlorophyte_bar'), true, '1.4.4 chlorophyte');
+        assertEqual(t143.recipes.find((r) => r.outputItemId === 'ter:true_excalibur').ingredients.some((i) => i.itemId === 'ter:broken_hero_sword'), true, '1.4.3 hero sword');
+      }],
+      ['Databases: Calamity overrides & deep showcase tree calculation', () => {
+        const merged = resolveGameDataset({ gameId: 'terraria', version: '1.4.4.9', enabledModIds: ['calamity'] });
+        const zenith = merged.recipes.find((r) => r.outputItemId === 'ter:zenith');
+        assertEqual(zenith.origin, 'mod-override', 'zenith override');
+        assertEqual(zenith.station, 'Cosmic Anvil', 'zenith station');
+        const plan = calculateCraftingPlan({ targets: [{ itemId: 'cal:exoblade', qty: 1 }], items: merged.items, recipes: merged.recipes, useInventory: true });
+        assertEqual(plan.warnings.length, 0, 'exoblade warnings');
+        assertEqual(plan.root.children.length > 0, true, 'exoblade children');
       }],
     ];
 

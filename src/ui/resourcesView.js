@@ -191,7 +191,11 @@ export function renderResourcesView(container, state) {
                             <div style="display:flex;align-items:center;gap:10px">
                               <span class="item-avatar">${icon(item.icon, 'icon icon-sm')}</span>
                               <div>
-                                <div style="font-weight:600" class="rarity-${escapeHtml(item.rarity)}">${escapeHtml(item.name)}</div>
+                                <div style="font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap" class="rarity-${escapeHtml(item.rarity)}">
+                                  ${escapeHtml(item.name)}
+                                  ${item.origin === 'mod' ? `<span class="badge badge-missing" style="font-size:10px;padding:0 6px">${escapeHtml(item.modName || 'Mod')}</span>` : ''}
+                                  ${item.origin === 'custom' ? `<span class="badge" style="font-size:10px;padding:0 6px">Custom</span>` : ''}
+                                </div>
                                 <div class="muted" style="font-size:11.5px">${escapeHtml(item.category)}</div>
                               </div>
                             </div>

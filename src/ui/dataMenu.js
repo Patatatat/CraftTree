@@ -1,34 +1,35 @@
 import { escapeHtml } from '../engine/validator.js';
-import { PRESET_CATALOG } from '../data/seedData.js';
 import {
+  getState,
   getExportJson,
   importJson,
-  loadPreset,
-  resetBlankWorkspace,
+  resetCurrentGameContext,
 } from '../state/store.js';
 import { openModal, closeModal, confirmDialog } from './modal.js';
 import { showToast } from './toast.js';
 import { icon } from './icons.js';
 
 export function openDataManagementModal() {
-  const presetCards = PRESET_CATALOG.map(
-    (preset) => `
-    <div class="list-row">
-      <div>
-        <div style="font-weight:600">${escapeHtml(preset.name)}</div>
-        <div class="muted" style="font-size:12px">${escapeHtml(preset.description)}</div>
-      </div>
-      <button type="button" class="btn btn-sm" data-load-preset="${escapeHtml(preset.id)}">Load</button>
-    </div>
-  `,
-  ).join('');
+  const state = getState();
+  const ctx = state.gameContext;
 
   openModal({
-    title: 'Workspace Data & Presets',
+    title: 'Backup, Import & Database Reset',
     wide: true,
     bodyHtml: `
+      <div class="list-row">
+        <div>
+          <div style="font-weight:600">Current Database Context</div>
+          <div class="muted" style="font-size:12px">
+            ${escapeHtml(ctx.gameName)} · v${escapeHtml(ctx.version)}
+            ${ctx.activeMods?.length ? ` · + ${escapeHtml(ctx.activeMods.map((m) => m.name).join(', '))}` : ' · Vanilla'}
+          </div>
+        </div>
+        <a href="#/games" class="btn btn-sm" data-goto-games>Switch Game</a>
+      </div>
+
       <div>
-        <h4 style="margin-bottom:8px">Backup &amp; Transfer</h4>
+        <h4 style="margin-bottom:8px">Export / Import Progress &amp; Custom Recipes</h4>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn btn-primary" data-export-json>
             ${icon('download', 'icon icon-sm')}
@@ -41,24 +42,22 @@ export function openDataManagementModal() {
           </label>
         </div>
         <p class="muted" style="font-size:12px;margin-top:6px">
-          All data is stored locally in your browser (IndexedDB). Export JSON anytime to back up or share crafting trees.
+          Your inventory changes, custom recipes, and projects are stored per game/version/mod inside your browser’s IndexedDB.
         </p>
       </div>
-      <div>
-        <h4 style="margin-bottom:8px">Starter Presets</h4>
-        <div class="list-stack">${presetCards}</div>
-      </div>
+
       <div style="border-top:1px solid var(--border-subtle);padding-top:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
         <div>
-          <div style="font-weight:600">Start Blank Workspace</div>
-          <div class="muted" style="font-size:12px">Clears all items, recipes, and projects so you can build from scratch.</div>
+          <div style="font-weight:600">Reset ${escapeHtml(ctx.shortName)} Progress</div>
+          <div class="muted" style="font-size:12px">Clears your inventory edits, custom recipes, and projects for this game context and restores official defaults.</div>
         </div>
-        <button type="button" class="btn btn-danger btn-sm" data-blank-workspace>Clear Workspace</button>
+        <button type="button" class="btn btn-danger btn-sm" data-reset-ctx>Reset Context</button>
       </div>
     `,
     footerHtml: `<button type="button" class="btn" data-close-data>Done</button>`,
     onMount(panel) {
       panel.querySelector('[data-close-data]')?.addEventListener('click', closeModal);
+      panel.querySelector('[data-goto-games]')?.addEventListener('click', closeModal);
 
       panel.querySelector('[data-export-json]')?.addEventListener('click', () => {
         const json = getExportJson();
@@ -66,7 +65,7 @@ export function openDataManagementModal() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `crafttree-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `crafttree-${ctx.gameId}-${ctx.version}-${new Date().toISOString().slice(0, 10)}.json`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -90,31 +89,16 @@ export function openDataManagementModal() {
         }
       });
 
-      panel.querySelectorAll('[data-load-preset]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const presetId = btn.getAttribute('data-load-preset');
-          const preset = PRESET_CATALOG.find((p) => p.id === presetId);
-          confirmDialog({
-            title: `Load "${preset?.name || presetId}"?`,
-            message: 'This will replace your current items, recipes, and projects with the selected preset.',
-            confirmLabel: 'Load Preset',
-            onConfirm: async () => {
-              await loadPreset(presetId);
-              showToast(`Loaded "${preset?.name || presetId}" preset.`, 'success');
-            },
-          });
-        });
-      });
-
-      panel.querySelector('[data-blank-workspace]')?.addEventListener('click', () => {
+      panel.querySelector('[data-reset-ctx]')?.addEventListener('click', () => {
         confirmDialog({
-          title: 'Clear entire workspace?',
-          message: 'All items, recipes, and projects stored in this browser will be removed. Export a backup first if needed.',
-          confirmLabel: 'Clear Everything',
+          title: `Reset ${ctx.shortName} ${ctx.version}?`,
+          message: 'This restores official starter inventory and projects for this game context. Other games remain untouched.',
+          confirmLabel: 'Reset Context',
           danger: true,
           onConfirm: async () => {
-            await resetBlankWorkspace();
-            showToast('Workspace cleared.', 'info');
+            await resetCurrentGameContext();
+            closeModal();
+            showToast(`Restored official defaults for ${ctx.shortName}.`, 'info');
           },
         });
       });

@@ -1,94 +1,91 @@
 import {
+  getRecord,
   getAllRecords,
   putRecord,
   deleteRecord,
-  replaceAllData,
   checkDatabaseHealth,
 } from './database.js';
-import { getPresetById } from '../data/seedData.js';
 import { APP_CONFIG } from '../config/env.js';
 import { validateWorkspacePayload } from '../engine/validator.js';
 
-export async function loadWorkspace() {
-  const [items, recipes, projects, metaRows] = await Promise.all([
-    getAllRecords('items'),
-    getAllRecords('recipes'),
-    getAllRecords('projects'),
-    getAllRecords('meta'),
-  ]);
-
-  const meta = new Map(metaRows.map((row) => [row.key, row.value]));
-  const isSeeded = Boolean(meta.get('seeded'));
-
-  if (!isSeeded && items.length === 0 && recipes.length === 0) {
-    const preset = getPresetById('aetherworks');
-    await replaceAllData(preset);
-    const health = await checkDatabaseHealth();
-    return { ...preset, health };
-  }
-
-  const settings = meta.get('settings') || { theme: 'dark', presetName: 'Aetherworks & Ironhearth' };
-  const health = await checkDatabaseHealth();
-  return { items, recipes, projects, settings, health };
+export async function loadActiveGamePrefs() {
+  const row = await getRecord('meta', 'activeGame');
+  const settingsRow = await getRecord('meta', 'settings');
+  return {
+    activeGame: row?.value || {
+      gameId: APP_CONFIG.defaultGameId,
+      version: null,
+      enabledModIds: [],
+    },
+    settings: settingsRow?.value || { theme: 'dark', presetName: 'Minecraft' },
+  };
 }
 
-export async function saveItem(item) {
-  return putRecord('items', item);
-}
-
-export async function saveItemsBulk(items) {
-  await Promise.all(items.map((item) => putRecord('items', item)));
-}
-
-export async function deleteItem(itemId) {
-  return deleteRecord('items', itemId);
-}
-
-export async function saveRecipe(recipe) {
-  return putRecord('recipes', recipe);
-}
-
-export async function deleteRecipe(recipeId) {
-  return deleteRecord('recipes', recipeId);
-}
-
-export async function saveProject(project) {
-  return putRecord('projects', project);
-}
-
-export async function deleteProject(projectId) {
-  return deleteRecord('projects', projectId);
+export async function saveActiveGamePrefs(activeGame) {
+  return putRecord('meta', { key: 'activeGame', value: activeGame });
 }
 
 export async function saveSettings(settings) {
   return putRecord('meta', { key: 'settings', value: settings });
 }
 
-export async function resetToPreset(presetId) {
-  const preset = getPresetById(presetId);
-  await replaceAllData(preset);
-  const health = await checkDatabaseHealth();
-  return { ...preset, health };
-}
-
-export async function clearWorkspace() {
-  const empty = {
-    items: [],
-    recipes: [],
-    projects: [],
-    settings: { theme: 'dark', presetName: 'Blank Workspace' },
+export async function loadGameOverlay(contextKey) {
+  const existing = await getRecord('gameContexts', contextKey);
+  if (existing) {
+    return {
+      contextKey,
+      inventoryOverrides: existing.inventoryOverrides || {},
+      customItems: Array.isArray(existing.customItems) ? existing.customItems : [],
+      customRecipes: Array.isArray(existing.customRecipes) ? existing.customRecipes : [],
+      deletedRecipeIds: Array.isArray(existing.deletedRecipeIds) ? existing.deletedRecipeIds : [],
+      projects: Array.isArray(existing.projects) ? existing.projects : null,
+      updatedAt: existing.updatedAt || new Date().toISOString(),
+    };
+  }
+  return {
+    contextKey,
+    inventoryOverrides: {},
+    customItems: [],
+    customRecipes: [],
+    deletedRecipeIds: [],
+    projects: null,
+    updatedAt: new Date().toISOString(),
   };
-  await replaceAllData(empty);
-  const health = await checkDatabaseHealth();
-  return { ...empty, health };
 }
 
-export function exportWorkspaceJson({ items, recipes, projects, settings }) {
+export async function saveGameOverlay(overlay) {
+  const record = {
+    ...overlay,
+    updatedAt: new Date().toISOString(),
+  };
+  await putRecord('gameContexts', record);
+  return record;
+}
+
+export async function clearGameOverlay(contextKey) {
+  return deleteRecord('gameContexts', contextKey);
+}
+
+export async function listSavedOverlays() {
+  return getAllRecords('gameContexts');
+}
+
+export function exportWorkspaceJson({
+  gameId,
+  gameName,
+  version,
+  enabledModIds,
+  items,
+  recipes,
+  projects,
+  settings,
+}) {
   return JSON.stringify(
     {
       app: APP_CONFIG.appName,
       version: APP_CONFIG.version,
       exportedAt: new Date().toISOString(),
+      gameContext: { gameId, gameName, version, enabledModIds },
       settings,
       items,
       recipes,
@@ -99,7 +96,7 @@ export function exportWorkspaceJson({ items, recipes, projects, settings }) {
   );
 }
 
-export async function importWorkspaceJson(jsonString) {
+export function parseAndValidateImportJson(jsonString) {
   if (jsonString.length > APP_CONFIG.maxImportBytes) {
     throw new Error('Import file exceeds the 5 MB safety limit.');
   }
@@ -114,10 +111,7 @@ export async function importWorkspaceJson(jsonString) {
   if (!validation.valid) {
     throw new Error(validation.errors[0] || 'Invalid workspace format.');
   }
-
-  await replaceAllData(validation.value);
-  const health = await checkDatabaseHealth();
-  return { ...validation.value, warnings: validation.errors, health };
+  return { ...validation.value, warnings: validation.errors };
 }
 
 export { checkDatabaseHealth };

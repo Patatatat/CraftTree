@@ -6,7 +6,7 @@
 export function buildRecipesByOutputMap(recipes) {
   const map = new Map();
   for (const recipe of recipes) {
-    if (!recipe || !recipe.outputItemId) continue;
+    if (!recipe || !recipe.outputItemId || recipe.isDuplication) continue;
     if (!map.has(recipe.outputItemId)) {
       map.set(recipe.outputItemId, recipe);
     }
